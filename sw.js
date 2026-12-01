@@ -1,5 +1,6 @@
 /* 開発者用ゲームランド：g/ の下のファイルを、d/ の暗号文から1つずつ解いて渡す */
-const VERSION = "2";
+const VERSION = "3";
+const VERIFY = "5ff6ed4c596d999e74603d9086bce357161b49961ecbba6f1cfa0f4fcd764886";                                // いまの合言葉の鍵のしるし（build.py が埋める）
 const SCOPE = new URL("./", self.location).pathname;      // 例: /kaihatsu_land/
 const G = SCOPE + "g/";
 let keys = null;
@@ -15,14 +16,21 @@ function idb() {
     r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error);
   });
 }
+async function idbDo(mode, fn) {
+  const db = await idb();
+  return new Promise((ok, ng) => {
+    const q = fn(db.transaction("k", mode).objectStore("k"));
+    q.onsuccess = () => ok(q.result); q.onerror = () => ng(q.error);
+  });
+}
+// 鍵を読む。前の合言葉の鍵が残っていたら消して "stale" を返す（合言葉を変えると、ファイルの名前も全部変わるため）
 async function loadKeys() {
   if (keys) return keys;
-  const db = await idb();
-  keys = await new Promise((ok, ng) => {
-    const q = db.transaction("k").objectStore("k").get("keys");
-    q.onsuccess = () => ok(q.result || null); q.onerror = () => ng(q.error);
-  });
-  return keys;
+  const k = await idbDo("readonly", s => s.get("keys"));
+  if (!k) return null;
+  const sig = hex(await crypto.subtle.sign("HMAC", k.mac, new TextEncoder().encode("kaihatsu-game-land")));
+  if (sig !== VERIFY) { await idbDo("readwrite", s => s.delete("keys")).catch(() => {}); return "stale"; }
+  return (keys = k);
 }
 
 const TYPES = {
@@ -46,7 +54,8 @@ async function serve(req) {
   let path = decodeURIComponent(url.pathname.slice(G.length)).normalize("NFC");
   if (path === "" || path.endsWith("/")) path += "index.html";
   const k = await loadKeys();
-  if (!k) return toGate(req);
+  if (!k) return toGate(req, "nokey");
+  if (k === "stale") return toGate(req, "reset");
 
   const id = hex(await crypto.subtle.sign("HMAC", k.mac, new TextEncoder().encode("p:" + path))).slice(0, 40);
   let res = await fetch(SCOPE + "d/" + id + ".bin");

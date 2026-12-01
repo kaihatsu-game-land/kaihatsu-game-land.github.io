@@ -66,6 +66,7 @@ button[disabled]{opacity:.6;cursor:wait}
   <button id="go">入る</button>
   <div class="msg" id="msg" role="status"></div>
   <div class="note">一度入ると、このブラウザが合言葉の鍵を覚えます。共用の端末では、遊んだあと中の「鍵をわすれる」を押してください。</div>
+  <div class="note">うまく入れないときは <a href="#" id="again">こちら</a>（この端末に覚えた鍵を消して、最初からやりなおします）。</div>
 </form>
 
 <script>
@@ -91,11 +92,27 @@ async function store(op, val) {
     q.onsuccess = () => ok(q.result); q.onerror = () => ng(q.error);
   });
 }
+const timeout = (p, ms) => Promise.race([p, new Promise((_, ng) => setTimeout(() => ng(new Error("timeout")), ms))]);
 async function startWorker() {
-  await navigator.serviceWorker.register("sw.js");
-  await navigator.serviceWorker.ready;
+  const reg = await navigator.serviceWorker.register("sw.js", {updateViaCache: "none"});
+  await reg.update().catch(() => {});                  // いつも新しい sw.js を使う（合言葉が変わったときのため）
+  await timeout(navigator.serviceWorker.ready, 12000);
 }
-const enter = () => location.replace("g/");
+// 入ろうとした時刻を覚え、すぐ入口に戻されたら（行ったり来たり）自動では入らない
+function enter() { try { sessionStorage.setItem("kl_try", String(Date.now())); } catch (_) {} location.replace("g/"); }
+const justTried = () => { try { return Date.now() - Number(sessionStorage.getItem("kl_try") || 0) < 15000; } catch (_) { return false; } };
+// 鍵のしるしが、いまの合言葉のものか
+async function keyIsCurrent(k) {
+  try { return hex(await crypto.subtle.sign("HMAC", k.mac, new TextEncoder().encode("kaihatsu-game-land"))) === VERIFY; }
+  catch (_) { return false; }
+}
+// この端末の鍵と仕組みを全部消して、最初からやりなおす
+async function resetAll() {
+  await store("del").catch(() => {});
+  try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); } catch (_) {}
+  try { sessionStorage.removeItem("kl_try"); } catch (_) {}
+  location.replace(location.pathname);
+}
 
 async function unlock(pw) {
   const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
@@ -115,18 +132,31 @@ async function unlock(pw) {
     msg("このブラウザでは開けません（https で、新しい Chrome / Safari / Edge で開いてください）"); $("go").disabled = true; return;
   }
   const q = location.search;
-  if (/logout|reset/.test(q)) {
+  const forget = async () => {
     await store("del").catch(() => {});
-    const reg = await navigator.serviceWorker.getRegistration();
+    const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
     if (reg && reg.active) reg.active.postMessage("forget");
+  };
+  const saved = await store("get").catch(() => null);
+  if (/logout|reset|nokey/.test(q)) {
+    await forget();
     history.replaceState(null, "", location.pathname);
-    msg(/reset/.test(q) ? "合言葉が新しくなりました。入れなおしてください。" : "鍵をわすれました。", !/reset/.test(q));
-  } else if (await store("get").catch(() => null)) {
+    msg(/reset/.test(q) ? "合言葉が新しくなりました。入れなおしてください。"
+      : /nokey/.test(q) ? "合言葉を入れてください。" : "鍵をわすれました。", /logout/.test(q));
+  } else if (saved && !(await keyIsCurrent(saved))) {
+    await forget();
+    msg("合言葉が新しくなりました。入れなおしてください。");
+  } else if (saved && justTried()) {
+    msg("うまく入れませんでした。もう一度、合言葉を入れてください。");
+  } else if (saved) {
     msg("おかえりなさい。入ります…", true);
-    await startWorker(); enter(); return;
+    try { await startWorker(); enter(); return; }
+    catch (err) { await forget(); msg("うまく入れませんでした。もう一度、合言葉を入れてください。"); }
   }
   $("pw").focus();
 })();
+
+$("again").addEventListener("click", e => { e.preventDefault(); resetAll(); });
 
 $("f").addEventListener("submit", async e => {
   e.preventDefault();
@@ -134,6 +164,7 @@ $("f").addEventListener("submit", async e => {
   try {
     if (!(await unlock($("pw").value))) { msg("合言葉がちがいます。"); $("go").disabled = false; $("pw").select(); return; }
     msg("ひらきます…", true);
+    try { sessionStorage.removeItem("kl_try"); } catch (_) {}
     await startWorker(); enter();
   } catch (err) {
     msg("ひらけませんでした：" + err.message); $("go").disabled = false;
