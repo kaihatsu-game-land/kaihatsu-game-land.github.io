@@ -70,7 +70,7 @@ button[disabled]{opacity:.6;cursor:wait}
 
 <script>
 "use strict";
-const SALT = "1dc1e1b142386db95284f7a1bdca9a2b", ITER = 600000, VERIFY = "44f00910edcff96682a7429e9c3785b88ebbc53d801e3fb8652d3e4a67c88b16";
+const SALT = "1dc1e1b142386db95284f7a1bdca9a2b", ITER = 600000, VERIFY = "5ff6ed4c596d999e74603d9086bce357161b49961ecbba6f1cfa0f4fcd764886";
 const $ = id => document.getElementById(id);
 const msg = (t, ok) => { $("msg").textContent = t; $("msg").className = "msg" + (ok ? " ok" : ""); };
 const unhex = h => new Uint8Array(h.match(/../g).map(x => parseInt(x, 16)));
