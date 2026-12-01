@@ -1,5 +1,5 @@
 /* 開発者用ゲームランド：g/ の下のファイルを、d/ の暗号文から1つずつ解いて渡す */
-const VERSION = "1";
+const VERSION = "2";
 const SCOPE = new URL("./", self.location).pathname;      // 例: /kaihatsu_land/
 const G = SCOPE + "g/";
 let keys = null;
@@ -49,7 +49,12 @@ async function serve(req) {
   if (!k) return toGate(req);
 
   const id = hex(await crypto.subtle.sign("HMAC", k.mac, new TextEncoder().encode("p:" + path))).slice(0, 40);
-  const res = await fetch(SCOPE + "d/" + id + ".bin");
+  let res = await fetch(SCOPE + "d/" + id + ".bin");
+  // GitHub Pages は、たくさん同時に取ると ときどき一時的な失敗を返す。少し待って2回まで取りなおす
+  for (let i = 0; i < 2 && !res.ok && res.status !== 404; i++) {
+    await new Promise(r => setTimeout(r, 400 * (i + 1)));
+    res = await fetch(SCOPE + "d/" + id + ".bin");
+  }
   if (res.status === 404) {
     // フォルダの名前だけ（末尾の / なし）なら / をつけて開きなおす（相対パスがずれないように）
     if (!/\.[A-Za-z0-9]+$/.test(path) && req.mode === "navigate") return Response.redirect(url.pathname + "/" + url.search, 301);
