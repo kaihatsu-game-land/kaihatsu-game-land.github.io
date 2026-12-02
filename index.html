@@ -75,7 +75,7 @@ input#pw[type=text]{width:100%;font:inherit;font-size:1.05rem;padding:11px 14px;
 
 <script>
 "use strict";
-const SALT = "1dc1e1b142386db95284f7a1bdca9a2b", ITER = 600000, VERIFY = "5ff6ed4c596d999e74603d9086bce357161b49961ecbba6f1cfa0f4fcd764886";
+const SALT = "1dc1e1b142386db95284f7a1bdca9a2b", ITER = 600000, VERIFY = "dd03625968654151081624bd5155c4a510f4099e787322a228fa97059314c94e";
 const $ = id => document.getElementById(id);
 const msg = (t, ok) => { $("msg").textContent = t; $("msg").className = "msg" + (ok ? " ok" : ""); };
 const unhex = h => new Uint8Array(h.match(/../g).map(x => parseInt(x, 16)));

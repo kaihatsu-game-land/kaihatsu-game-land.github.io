@@ -1,6 +1,6 @@
 /* 開発者用ゲームランド：g/ の下のファイルを、d/ の暗号文から1つずつ解いて渡す */
 const VERSION = "3";
-const VERIFY = "5ff6ed4c596d999e74603d9086bce357161b49961ecbba6f1cfa0f4fcd764886";                                // いまの合言葉の鍵のしるし（build.py が埋める）
+const VERIFY = "dd03625968654151081624bd5155c4a510f4099e787322a228fa97059314c94e";                                // いまの合言葉の鍵のしるし（build.py が埋める）
 const SCOPE = new URL("./", self.location).pathname;      // 例: /kaihatsu_land/
 const G = SCOPE + "g/";
 let keys = null;
