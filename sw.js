@@ -1,5 +1,5 @@
 /* 開発者用ゲームランド：g/ の下のファイルを、d/ の暗号文から1つずつ解いて渡す */
-const VERSION = "5";
+const VERSION = "6";
 const VERIFY = "dd03625968654151081624bd5155c4a510f4099e787322a228fa97059314c94e";                                // いまの合言葉の鍵のしるし（build.py が埋める）
 const SCOPE = new URL("./", self.location).pathname;      // 例: /kaihatsu_land/
 const G = SCOPE + "g/";
@@ -73,6 +73,38 @@ const TYPES = {
 };
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
 
+// 鍵がまだ届いていないときに、まず出す小さな中つぎのページ。
+// ページの側（入口と同じ場所）にしまった鍵を読み、この仕組みへ手わたしてから開きなおす。
+// このページはもうこの仕組みの下にあるので、手わたす相手が必ずいる（iPhone の Safari 対策）
+function relayPage(reason) {
+  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex"><title>ひらいています…</title>
+<body style="font:16px sans-serif;text-align:center;padding:40px;color:#3b2a1a;background:#fffaf0">ひらいています…
+<script>
+(async () => {
+  const gate = r => location.replace(${JSON.stringify(SCOPE)} + "?nokey&e=" + encodeURIComponent(r));
+  // 数秒のうちにまた中つぎになったら、行ったり来たりなので入口へ
+  let t = 0; try { t = Number(sessionStorage.getItem("kl_relay") || 0); } catch (_) {}
+  if (Date.now() - t < 6000) { try { sessionStorage.removeItem("kl_relay"); } catch (_) {} return gate("relay-loop/" + ${JSON.stringify(reason)}); }
+  try { sessionStorage.setItem("kl_relay", String(Date.now())); } catch (_) {}
+  let k = null;
+  try {
+    const db = await new Promise((ok, ng) => { const r = indexedDB.open("kaihatsu_land", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("k"); r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error); });
+    k = await new Promise((ok, ng) => { const q = db.transaction("k").objectStore("k").get("keys"); q.onsuccess = () => ok(q.result); q.onerror = () => ng(q.error); });
+  } catch (e) { return gate("page-idb-" + e.name); }
+  if (!k || !k.raw) return gate("page-empty");
+  const sw = navigator.serviceWorker && navigator.serviceWorker.controller;
+  if (!sw) return gate("no-controller");
+  const r = await Promise.race([new Promise(ok => { const ch = new MessageChannel(); ch.port1.onmessage = e => ok(String(e.data));
+      sw.postMessage({type: "keys", raw: k.raw}, [ch.port2]); }), new Promise(ok => setTimeout(() => ok("timeout"), 5000))]);
+  if (r !== "ok") return gate("hand-" + r);
+  location.reload();
+})();
+</script>`;
+  return new Response(html, {status: 200, headers: {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store"}});
+}
+
 function toGate(req, why) {
   if (req.mode === "navigate") return Response.redirect(SCOPE + (why ? "?" + why : ""), 302);
   return new Response("locked", {status: 403});
@@ -83,7 +115,7 @@ async function serve(req) {
   let path = decodeURIComponent(url.pathname.slice(G.length)).normalize("NFC");
   if (path === "" || path.endsWith("/")) path += "index.html";
   const k = await loadKeys();
-  if (!k) return toGate(req, "nokey" + (why ? "&e=" + encodeURIComponent(why) : ""));
+  if (!k) return req.mode === "navigate" ? relayPage(why || "sw-empty") : toGate(req, "nokey");
   if (k === "stale") return toGate(req, "reset");
 
   const id = hex(await crypto.subtle.sign("HMAC", k.mac, new TextEncoder().encode("p:" + path))).slice(0, 40);

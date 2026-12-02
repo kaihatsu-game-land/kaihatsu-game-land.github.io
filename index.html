@@ -104,13 +104,14 @@ async function startWorker(k) {
   await reg.update().catch(() => {});                  // いつも新しい sw.js を使う（合言葉が変わったときのため）
   const ready = await timeout(navigator.serviceWorker.ready, 12000);
   // 鍵を、中の仕組みへじかに手わたす（しまった場所から読めない端末でも入れるように）
-  if (k && k.raw && ready.active) await timeout(new Promise(ok => {
+  const target = ready.active || reg.active || navigator.serviceWorker.controller;
+  if (k && k.raw && target) await timeout(new Promise(ok => {
     const ch = new MessageChannel(); ch.port1.onmessage = e => { try { sessionStorage.setItem("kl_hand", String(e.data)); } catch (_) {} ok(); };
-    ready.active.postMessage({type: "keys", raw: k.raw}, [ch.port2]);
+    target.postMessage({type: "keys", raw: k.raw}, [ch.port2]);
   }), 3000).catch(() => { try { sessionStorage.setItem("kl_hand", "timeout"); } catch (_) {} });
 }
 // 入ろうとした時刻を覚え、すぐ入口に戻されたら（行ったり来たり）自動では入らない
-function enter() { try { sessionStorage.setItem("kl_try", String(Date.now())); } catch (_) {} location.replace("g/"); }
+function enter() { try { sessionStorage.setItem("kl_try", String(Date.now())); sessionStorage.removeItem("kl_relay"); } catch (_) {} location.replace("g/"); }
 const justTried = () => { try { return Date.now() - Number(sessionStorage.getItem("kl_try") || 0) < 15000; } catch (_) { return false; } };
 // 鍵のしるしが、いまの合言葉のものか
 async function keyIsCurrent(k) {
@@ -164,7 +165,7 @@ async function unlock(pw) {
     if (/nokey/.test(q) && justTried()) {
       const e = new URLSearchParams(q).get("e") || "-";
       let h = "-"; try { h = sessionStorage.getItem("kl_hand") || "-"; } catch (_) {}
-      code = "（中で鍵を読めませんでした。しるし：" + e + " / " + h + " / v5）";
+      code = "（中で鍵を読めませんでした。しるし：" + e + " / " + h + " / v6）";
     }
     msg(/reset/.test(q) ? "合言葉が新しくなりました。入れなおしてください。"
       : /nokey/.test(q) ? "合言葉を入れてください。" + code : "鍵をわすれました。", /logout/.test(q));
