@@ -104,18 +104,21 @@ async function startWorker(k) {
   await reg.update().catch(() => {});                  // いつも新しい sw.js を使う（合言葉が変わったときのため）
   const ready = await timeout(navigator.serviceWorker.ready, 12000);
   // 鍵を、中の仕組みへじかに手わたす（しまった場所から読めない端末でも入れるように）
-  if (k && ready.active) await timeout(new Promise(ok => {
-    const ch = new MessageChannel(); ch.port1.onmessage = () => ok();
-    ready.active.postMessage({type: "keys", enc: k.enc, mac: k.mac}, [ch.port2]);
-  }), 3000).catch(() => {});
+  if (k && k.raw && ready.active) await timeout(new Promise(ok => {
+    const ch = new MessageChannel(); ch.port1.onmessage = e => { try { sessionStorage.setItem("kl_hand", String(e.data)); } catch (_) {} ok(); };
+    ready.active.postMessage({type: "keys", raw: k.raw}, [ch.port2]);
+  }), 3000).catch(() => { try { sessionStorage.setItem("kl_hand", "timeout"); } catch (_) {} });
 }
 // 入ろうとした時刻を覚え、すぐ入口に戻されたら（行ったり来たり）自動では入らない
 function enter() { try { sessionStorage.setItem("kl_try", String(Date.now())); } catch (_) {} location.replace("g/"); }
 const justTried = () => { try { return Date.now() - Number(sessionStorage.getItem("kl_try") || 0) < 15000; } catch (_) { return false; } };
 // 鍵のしるしが、いまの合言葉のものか
 async function keyIsCurrent(k) {
-  try { return hex(await crypto.subtle.sign("HMAC", k.mac, new TextEncoder().encode("kaihatsu-game-land"))) === VERIFY; }
-  catch (_) { return false; }
+  try {
+    if (!k || !k.raw) return false;                    // 前の形でしまった鍵は使わない
+    const mac = await crypto.subtle.importKey("raw", new Uint8Array(k.raw).slice(32), {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
+    return hex(await crypto.subtle.sign("HMAC", mac, new TextEncoder().encode("kaihatsu-game-land"))) === VERIFY;
+  } catch (_) { return false; }
 }
 // この端末の鍵と仕組みを全部消して、最初からやりなおす
 async function resetAll() {
@@ -136,11 +139,10 @@ async function unlock(pw) {
   const macRaw = bits.slice(32);
   const check = await crypto.subtle.importKey("raw", macRaw, {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
   if (hex(await crypto.subtle.sign("HMAC", check, new TextEncoder().encode("kaihatsu-game-land"))) !== VERIFY) return false;
-  // 鍵は取り出せない形でしまう（ページのプログラムからも中身の数字は読めない）
-  const enc = await crypto.subtle.importKey("raw", bits.slice(0, 32), "AES-CBC", false, ["decrypt"]);
-  const mac = await crypto.subtle.importKey("raw", macRaw, {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
-  await store("put", {enc, mac}).catch(() => {});      // しまえなくても、手わたしで入れる
-  return {enc, mac};
+  // 鍵は「ただの数字の並び」でしまう（iPhone の Safari でも、中の仕組みが読めるように）
+  const k = {v: 2, raw: bits.buffer.slice(0)};
+  await store("put", k).catch(() => {});               // しまえなくても、手わたしで入れる
+  return k;
 }
 
 (async () => {
@@ -157,8 +159,15 @@ async function unlock(pw) {
   if (/logout|reset|nokey/.test(q)) {
     await forget();
     history.replaceState(null, "", location.pathname);
+    // すぐ戻されたときは、わけのしるしを出す（直すときの手がかり）
+    let code = "";
+    if (/nokey/.test(q) && justTried()) {
+      const e = new URLSearchParams(q).get("e") || "-";
+      let h = "-"; try { h = sessionStorage.getItem("kl_hand") || "-"; } catch (_) {}
+      code = "（中で鍵を読めませんでした。しるし：" + e + " / " + h + " / v5）";
+    }
     msg(/reset/.test(q) ? "合言葉が新しくなりました。入れなおしてください。"
-      : /nokey/.test(q) ? "合言葉を入れてください。" : "鍵をわすれました。", /logout/.test(q));
+      : /nokey/.test(q) ? "合言葉を入れてください。" + code : "鍵をわすれました。", /logout/.test(q));
   } else if (saved && !(await keyIsCurrent(saved))) {
     await forget();
     msg("合言葉が新しくなりました。入れなおしてください。");

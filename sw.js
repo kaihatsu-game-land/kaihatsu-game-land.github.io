@@ -1,9 +1,10 @@
 /* 開発者用ゲームランド：g/ の下のファイルを、d/ の暗号文から1つずつ解いて渡す */
-const VERSION = "4";
+const VERSION = "5";
 const VERIFY = "dd03625968654151081624bd5155c4a510f4099e787322a228fa97059314c94e";                                // いまの合言葉の鍵のしるし（build.py が埋める）
 const SCOPE = new URL("./", self.location).pathname;      // 例: /kaihatsu_land/
 const G = SCOPE + "g/";
 let keys = null;
+let why = "";                                             // 鍵を読めなかったわけ（入口に知らせる）
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
@@ -11,12 +12,24 @@ self.addEventListener("message", e => {
   if (e.data === "forget") { keys = null; return; }
   // 入口から鍵を手わたされた：いまの合言葉のものなら覚え、しまっておく
   if (e.data && e.data.type === "keys") e.waitUntil((async () => {
-    const k = {enc: e.data.enc, mac: e.data.mac};
-    if (await sigOf(k) === VERIFY) { keys = k; await idbDo("readwrite", s => s.put(k, "keys")).catch(() => {}); }
-    if (e.ports[0]) e.ports[0].postMessage("ok");
+    let r = "ok";
+    try {
+      const k = await fromRaw(e.data.raw);
+      if (await sigOf(k) === VERIFY) {
+        keys = k;
+        await idbDo("readwrite", s => s.put({v: 2, raw: e.data.raw}, "keys")).catch(err => { why = "swput-" + err.name; });
+      } else r = "bad";
+    } catch (err) { r = "err-" + err.name; }
+    if (e.ports[0]) e.ports[0].postMessage(r);
   })());
 });
 const sigOf = async k => hex(await crypto.subtle.sign("HMAC", k.mac, new TextEncoder().encode("kaihatsu-game-land")));
+// 鍵は「ただの数字の並び」でしまい、使うときに作る（iPhone の Safari は、鍵の形のまま中の仕組みへ渡せないことがある）
+async function fromRaw(raw) {
+  const b = new Uint8Array(raw);
+  return {enc: await crypto.subtle.importKey("raw", b.slice(0, 32), "AES-CBC", false, ["decrypt"]),
+          mac: await crypto.subtle.importKey("raw", b.slice(32), {name: "HMAC", hash: "SHA-256"}, false, ["sign"])};
+}
 
 function idb() {
   return new Promise((ok, ng) => {
@@ -39,9 +52,11 @@ async function loadKeys() {
   for (let i = 0; i < 4 && !k; i++) {               // 入った直後は、しまい終わるのを少し待つ
     if (i) await new Promise(r => setTimeout(r, 300));
     if (keys) return keys;
-    k = await idbDo("readonly", s => s.get("keys")).catch(() => null);
+    k = await idbDo("readonly", s => s.get("keys")).catch(err => { why = "idb-" + err.name; return null; });
   }
   if (!k) return null;
+  if (!k.raw) { await idbDo("readwrite", s => s.delete("keys")).catch(() => {}); return "stale"; }   // 前の形でしまった鍵
+  k = await fromRaw(k.raw);
   const sig = await sigOf(k);
   if (sig !== VERIFY) { await idbDo("readwrite", s => s.delete("keys")).catch(() => {}); return "stale"; }
   return (keys = k);
@@ -68,7 +83,7 @@ async function serve(req) {
   let path = decodeURIComponent(url.pathname.slice(G.length)).normalize("NFC");
   if (path === "" || path.endsWith("/")) path += "index.html";
   const k = await loadKeys();
-  if (!k) return toGate(req, "nokey");
+  if (!k) return toGate(req, "nokey" + (why ? "&e=" + encodeURIComponent(why) : ""));
   if (k === "stale") return toGate(req, "reset");
 
   const id = hex(await crypto.subtle.sign("HMAC", k.mac, new TextEncoder().encode("p:" + path))).slice(0, 40);
