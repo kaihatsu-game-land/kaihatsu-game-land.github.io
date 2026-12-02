@@ -49,6 +49,9 @@ button:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
 button[disabled]{opacity:.6;cursor:wait}
 .msg{min-height:1.5em;margin-top:10px;font-size:.88rem;font-weight:700;color:#b3261e}
 .msg.ok{color:#2f7a4a}
+.show{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:.85rem;cursor:pointer}
+.show input{width:18px;height:18px;margin:0}
+input#pw[type=text]{width:100%;font:inherit;font-size:1.05rem;padding:11px 14px;border:2.5px solid var(--ink);border-radius:12px;background:#fff}
 .note{font-size:.78rem;color:#6d5a44;margin-top:8px}
 </style>
 </head>
@@ -62,7 +65,8 @@ button[disabled]{opacity:.6;cursor:wait}
 <form class="panel" id="f" autocomplete="off">
   <p>開発者だけが入れる場所です。合言葉を入れてください。</p>
   <label class="f" for="pw">合言葉</label>
-  <input type="password" id="pw" autocomplete="current-password" required>
+  <input type="password" id="pw" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+  <label class="show"><input type="checkbox" id="show"> 合言葉を見せる（入れた文字をたしかめる）</label>
   <button id="go">入る</button>
   <div class="msg" id="msg" role="status"></div>
   <div class="note">一度入ると、このブラウザが合言葉の鍵を覚えます。共用の端末では、遊んだあと中の「鍵をわすれる」を押してください。</div>
@@ -114,6 +118,11 @@ async function resetAll() {
   location.replace(location.pathname);
 }
 
+// スマホの日本語キーボードでは、記号が全角（－ ／ ＠ など）や長音「ー」になりやすい。半角にそろえる
+function tidy(s) {
+  return s.normalize("NFKC").replace(/[\u30FC\u2010-\u2015\u2212\uFF70]/g, "-")
+          .replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"').trim();
+}
 async function unlock(pw) {
   const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pw), "PBKDF2", false, ["deriveBits"]);
   const bits = new Uint8Array(await crypto.subtle.deriveBits({name: "PBKDF2", salt: unhex(SALT), iterations: ITER, hash: "SHA-256"}, base, 512));
@@ -156,13 +165,15 @@ async function unlock(pw) {
   $("pw").focus();
 })();
 
+$("show").addEventListener("change", e => { $("pw").type = e.target.checked ? "text" : "password"; });
 $("again").addEventListener("click", e => { e.preventDefault(); resetAll(); });
 
 $("f").addEventListener("submit", async e => {
   e.preventDefault();
   $("go").disabled = true; msg("たしかめています…", true);
   try {
-    if (!(await unlock($("pw").value))) { msg("合言葉がちがいます。"); $("go").disabled = false; $("pw").select(); return; }
+    const pw = tidy($("pw").value);
+    if (!(await unlock(pw))) { msg("合言葉がちがいます（いま " + [...pw].length + " 文字）。大文字・小文字も区別します。「合言葉を見せる」で、入れた文字をたしかめてください。"); $("go").disabled = false; $("pw").select(); return; }
     msg("ひらきます…", true);
     try { sessionStorage.removeItem("kl_try"); } catch (_) {}
     await startWorker(); enter();
