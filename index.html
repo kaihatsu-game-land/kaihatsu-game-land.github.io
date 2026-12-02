@@ -93,14 +93,21 @@ async function store(op, val) {
   return new Promise((ok, ng) => {
     const tx = db.transaction("k", op === "get" ? "readonly" : "readwrite"), s = tx.objectStore("k");
     const q = op === "get" ? s.get("keys") : op === "put" ? s.put(val, "keys") : s.delete("keys");
-    q.onsuccess = () => ok(q.result); q.onerror = () => ng(q.error);
+    if (op === "get") q.onsuccess = () => ok(q.result);
+    else tx.oncomplete = () => ok();                    // しまい終わってから先へ（iPhone の Safari は書きこみが遅れることがある）
+    q.onerror = () => ng(q.error); tx.onabort = () => ng(tx.error);
   });
 }
 const timeout = (p, ms) => Promise.race([p, new Promise((_, ng) => setTimeout(() => ng(new Error("timeout")), ms))]);
-async function startWorker() {
+async function startWorker(k) {
   const reg = await navigator.serviceWorker.register("sw.js", {updateViaCache: "none"});
   await reg.update().catch(() => {});                  // いつも新しい sw.js を使う（合言葉が変わったときのため）
-  await timeout(navigator.serviceWorker.ready, 12000);
+  const ready = await timeout(navigator.serviceWorker.ready, 12000);
+  // 鍵を、中の仕組みへじかに手わたす（しまった場所から読めない端末でも入れるように）
+  if (k && ready.active) await timeout(new Promise(ok => {
+    const ch = new MessageChannel(); ch.port1.onmessage = () => ok();
+    ready.active.postMessage({type: "keys", enc: k.enc, mac: k.mac}, [ch.port2]);
+  }), 3000).catch(() => {});
 }
 // 入ろうとした時刻を覚え、すぐ入口に戻されたら（行ったり来たり）自動では入らない
 function enter() { try { sessionStorage.setItem("kl_try", String(Date.now())); } catch (_) {} location.replace("g/"); }
@@ -132,8 +139,8 @@ async function unlock(pw) {
   // 鍵は取り出せない形でしまう（ページのプログラムからも中身の数字は読めない）
   const enc = await crypto.subtle.importKey("raw", bits.slice(0, 32), "AES-CBC", false, ["decrypt"]);
   const mac = await crypto.subtle.importKey("raw", macRaw, {name: "HMAC", hash: "SHA-256"}, false, ["sign"]);
-  await store("put", {enc, mac});
-  return true;
+  await store("put", {enc, mac}).catch(() => {});      // しまえなくても、手わたしで入れる
+  return {enc, mac};
 }
 
 (async () => {
@@ -159,7 +166,7 @@ async function unlock(pw) {
     msg("うまく入れませんでした。もう一度、合言葉を入れてください。");
   } else if (saved) {
     msg("おかえりなさい。入ります…", true);
-    try { await startWorker(); enter(); return; }
+    try { await startWorker(saved); enter(); return; }
     catch (err) { await forget(); msg("うまく入れませんでした。もう一度、合言葉を入れてください。"); }
   }
   $("pw").focus();
@@ -173,10 +180,11 @@ $("f").addEventListener("submit", async e => {
   $("go").disabled = true; msg("たしかめています…", true);
   try {
     const pw = tidy($("pw").value);
-    if (!(await unlock(pw))) { msg("合言葉がちがいます（いま " + [...pw].length + " 文字）。大文字・小文字も区別します。「合言葉を見せる」で、入れた文字をたしかめてください。"); $("go").disabled = false; $("pw").select(); return; }
+    const k = await unlock(pw);
+    if (!k) { msg("合言葉がちがいます（いま " + [...pw].length + " 文字）。大文字・小文字も区別します。「合言葉を見せる」で、入れた文字をたしかめてください。"); $("go").disabled = false; $("pw").select(); return; }
     msg("ひらきます…", true);
     try { sessionStorage.removeItem("kl_try"); } catch (_) {}
-    await startWorker(); enter();
+    await startWorker(k); enter();
   } catch (err) {
     msg("ひらけませんでした：" + err.message); $("go").disabled = false;
   }

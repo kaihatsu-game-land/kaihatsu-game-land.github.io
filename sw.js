@@ -1,5 +1,5 @@
 /* 開発者用ゲームランド：g/ の下のファイルを、d/ の暗号文から1つずつ解いて渡す */
-const VERSION = "3";
+const VERSION = "4";
 const VERIFY = "dd03625968654151081624bd5155c4a510f4099e787322a228fa97059314c94e";                                // いまの合言葉の鍵のしるし（build.py が埋める）
 const SCOPE = new URL("./", self.location).pathname;      // 例: /kaihatsu_land/
 const G = SCOPE + "g/";
@@ -7,7 +7,16 @@ let keys = null;
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
-self.addEventListener("message", e => { if (e.data === "forget") keys = null; });
+self.addEventListener("message", e => {
+  if (e.data === "forget") { keys = null; return; }
+  // 入口から鍵を手わたされた：いまの合言葉のものなら覚え、しまっておく
+  if (e.data && e.data.type === "keys") e.waitUntil((async () => {
+    const k = {enc: e.data.enc, mac: e.data.mac};
+    if (await sigOf(k) === VERIFY) { keys = k; await idbDo("readwrite", s => s.put(k, "keys")).catch(() => {}); }
+    if (e.ports[0]) e.ports[0].postMessage("ok");
+  })());
+});
+const sigOf = async k => hex(await crypto.subtle.sign("HMAC", k.mac, new TextEncoder().encode("kaihatsu-game-land")));
 
 function idb() {
   return new Promise((ok, ng) => {
@@ -26,9 +35,14 @@ async function idbDo(mode, fn) {
 // 鍵を読む。前の合言葉の鍵が残っていたら消して "stale" を返す（合言葉を変えると、ファイルの名前も全部変わるため）
 async function loadKeys() {
   if (keys) return keys;
-  const k = await idbDo("readonly", s => s.get("keys"));
+  let k = null;
+  for (let i = 0; i < 4 && !k; i++) {               // 入った直後は、しまい終わるのを少し待つ
+    if (i) await new Promise(r => setTimeout(r, 300));
+    if (keys) return keys;
+    k = await idbDo("readonly", s => s.get("keys")).catch(() => null);
+  }
   if (!k) return null;
-  const sig = hex(await crypto.subtle.sign("HMAC", k.mac, new TextEncoder().encode("kaihatsu-game-land")));
+  const sig = await sigOf(k);
   if (sig !== VERIFY) { await idbDo("readwrite", s => s.delete("keys")).catch(() => {}); return "stale"; }
   return (keys = k);
 }
